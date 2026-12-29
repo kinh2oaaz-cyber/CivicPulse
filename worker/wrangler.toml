@@ -1,0 +1,18 @@
+name = "civicpulse-api"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_NAME = "CivicPulse"
+API_V1_PREFIX = "/api/v1"
+SUPABASE_JWT_ISSUER = ""
+SUPABASE_JWT_AUDIENCE = "authenticated"
+CORS_ORIGINS = "*"
+SUPABASE_STORAGE_BUCKET = "report-media"
+
+# Set secrets with: wrangler secret put SUPABASE_URL etc.
+# SUPABASE_URL
+# SUPABASE_ANON_KEY
+# SUPABASE_SERVICE_ROLE_KEY
+# SUPABASE_JWT_JWKS_URL
