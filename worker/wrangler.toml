@@ -6,8 +6,8 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 APP_NAME = "CivicPulse"
 API_V1_PREFIX = "/api/v1"
-SUPABASE_JWT_ISSUER = ""
 SUPABASE_JWT_AUDIENCE = "authenticated"
+SUPABASE_JWT_ISSUER = "https://iouizyxvowvwvybgiiam.supabase.co/auth/v1"
 CORS_ORIGINS = "*"
 SUPABASE_STORAGE_BUCKET = "report-media"
 
