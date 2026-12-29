@@ -151,7 +151,7 @@ export default function ReportIssuePage() {
                 ) : (
                   <div className="relative rounded-xl overflow-hidden border border-ink-200">
                     <img src={preview} alt="Preview" className="w-full max-h-72 object-cover" />
-                    <button type="button" onClick={() => onFile(null)} className="absolute top-2 right-2 bg-white/90 rounded-full p-1.5 shadow hover:bg-white"><X className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => onFile(null)} className="absolute top-2 right-2 bg-[#f4f8fb]/90 rounded-full p-1.5 shadow hover:bg-[#eef5fa]"><X className="h-4 w-4" /></button>
                   </div>
                 )}
               </div>

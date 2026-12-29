@@ -8,7 +8,7 @@ APP_NAME = "CivicPulse"
 API_V1_PREFIX = "/api/v1"
 SUPABASE_JWT_AUDIENCE = "authenticated"
 SUPABASE_JWT_ISSUER = "https://iouizyxvowvwvybgiiam.supabase.co/auth/v1"
-CORS_ORIGINS = "*"
+CORS_ORIGINS = "https://civicpulse-bnl.pages.dev,https://cb46a766.civicpulse-bnl.pages.dev,http://127.0.0.1:5173,http://localhost:5173"
 SUPABASE_STORAGE_BUCKET = "report-media"
 
 # Set secrets with: wrangler secret put SUPABASE_URL etc.

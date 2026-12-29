@@ -5,17 +5,17 @@ export default {
     extend: {
       colors: {
         brand: {
-          50: '#f2f7f5',
-          100: '#e1ece8',
-          200: '#c4d9d1',
-          300: '#9abfb2',
-          400: '#6f9f8f',
-          500: '#4f8473',
-          600: '#3d6a5d',
-          700: '#33564c',
-          800: '#2b463f',
-          900: '#17352f',
-          950: '#102723',
+          50: '#f3f7fb',
+          100: '#e6eff7',
+          200: '#c9dced',
+          300: '#9fc0de',
+          400: '#6ea0c9',
+          500: '#4a84b3',
+          600: '#356a96',
+          700: '#2b557a',
+          800: '#254866',
+          900: '#1b344a',
+          950: '#101f2e',
         },
         ink: {
           50: '#f7f7f6',
@@ -30,7 +30,7 @@ export default {
           900: '#2a2a28',
           950: '#1a1a18',
         },
-        surface: '#fbfcfb',
+        surface: '#f3f8fc',
       },
       fontFamily: {
         sans: ['DM Sans', 'system-ui', 'sans-serif'],

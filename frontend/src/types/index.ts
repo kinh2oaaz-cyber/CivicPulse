@@ -54,6 +54,11 @@ export interface ReportListItem {
   created_at: string;
   updated_at: string;
   primary_image_url?: string | null;
+  provenance_type?: 'citizen' | 'public_documented';
+  source_name?: string | null;
+  source_url?: string | null;
+  source_published_at?: string | null;
+  source_title?: string | null;
 }
 
 export interface ReportDetail extends ReportListItem {

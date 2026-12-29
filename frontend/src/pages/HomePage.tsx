@@ -1,64 +1,83 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, MapPin, Camera, Users, BarChart3, ShieldCheck, Search, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { PublicAnalytics, Paginated, ReportListItem } from '@/types';
 import { Button, Card, StatusBadge, Spinner } from '@/components/ui';
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
+import SnowfallCabinHero from '@/components/ui/snowfall-cabin-hero';
+import LightDarkPhoneMockup from '@/components/ui/light-dark-phone-mockup';
+
+function CivicMiniScreen({ dark = false }: { dark?: boolean }) {
+  const bg = dark ? '#0c1422' : '#f4f8fc';
+  const card = dark ? '#162235' : '#ffffff';
+  const ink = dark ? '#eef5fb' : '#102033';
+  const soft = dark ? '#9fb3c8' : '#5d7085';
+  const accent = dark ? '#8fc5ff' : '#2b557a';
+  return (
+    <div className="flex h-full flex-col px-4 pb-5 pt-12" style={{ background: bg, color: ink }}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <img src="/images/civicpulse-logo.png" alt="" className="h-6 w-6 rounded object-contain" />
+          <span className="text-[11px] font-bold tracking-tight">CivicPulse</span>
+        </div>
+        <span className="text-[9px] px-2 py-1 rounded-full" style={{ background: dark ? '#1e3450' : '#e8f1f8', color: accent }}>Live</span>
+      </div>
+      <p className="mt-5 text-[10px] uppercase tracking-[0.2em]" style={{ color: soft }}>Community map</p>
+      <p className="mt-1 text-[20px] font-bold leading-tight tracking-tight">Your community,<br />in your pocket.</p>
+      <div className="mt-4 rounded-2xl p-3" style={{ background: card, border: `1px solid ${dark ? '#24344a' : '#dbe7f1'}` }}>
+        <div className="flex items-center justify-between text-[10px]">
+          <span style={{ color: soft }}>Nearby reports</span>
+          <span style={{ color: accent }}>View map</span>
+        </div>
+        <div className="mt-3 space-y-2">
+          {['Road damage', 'Street light', 'Drainage issue'].map((t, i) => (
+            <div key={t} className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full" style={{ background: ['#4a84b3','#7c9ec0','#1b344a'][i] }} />
+              <span className="text-[10px]">{t}</span>
+              <span className="ml-auto text-[9px]" style={{ color: soft }}>{['0.4 km','1.1 km','2.0 km'][i]}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="rounded-xl p-3" style={{ background: card, border: `1px solid ${dark ? '#24344a' : '#dbe7f1'}` }}>
+          <p className="text-[9px]" style={{ color: soft }}>Reports</p>
+          <p className="text-lg font-bold">9</p>
+        </div>
+        <div className="rounded-xl p-3" style={{ background: card, border: `1px solid ${dark ? '#24344a' : '#dbe7f1'}` }}>
+          <p className="text-[9px]" style={{ color: soft }}>Resolved</p>
+          <p className="text-lg font-bold" style={{ color: accent }}>Live</p>
+        </div>
+      </div>
+      <div className="mt-auto rounded-2xl p-3 text-center text-[11px] font-semibold" style={{ background: accent, color: dark ? '#08131f' : '#ffffff' }}>
+        Report an Issue
+      </div>
+    </div>
+  );
+}
 
 export default function HomePage() {
   const stats = useQuery({ queryKey: ['public-analytics'], queryFn: () => api.get<PublicAnalytics>('/analytics/public') });
   const recent = useQuery({ queryKey: ['recent-reports'], queryFn: () => api.get<Paginated<ReportListItem>>('/reports?page=1&page_size=5&sort=newest') });
 
+  const navigate = useNavigate();
   const s = stats.data;
   return (
     <div>
       {/* Hero */}
-      <section className="bg-gradient-to-b from-brand-50 to-surface border-b border-ink-100">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 grid lg:grid-cols-2 gap-12 items-center">
-          <div>
-            <p className="inline-flex items-center gap-2 text-sm font-medium text-brand-800 bg-brand-100 px-3 py-1 rounded-full mb-5">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-600" /> Independent civic community platform
-            </p>
-            <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-ink-950 leading-[1.1]">
-              Your Community. <span className="text-brand-800">Your Voice.</span> Your Impact.
-            </h1>
-            <p className="mt-5 text-lg text-ink-600 max-w-xl">
-              Discover local problems, report civic issues, and help build communities where every concern can be seen and tracked.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/report/new"><Button className="gap-2">Report an Issue <ArrowRight className="h-4 w-4" /></Button></Link>
-              <Link to="/map"><Button variant="secondary" className="gap-2"><MapPin className="h-4 w-4" /> Explore Community Map</Button></Link>
-            </div>
-            <p className="mt-5 text-xs text-ink-500">No AI. No fabricated stats. Real reports, transparent tracking.</p>
-          </div>
-
-          <div className="relative">
-            <div className="rounded-2xl border border-ink-200 bg-white shadow-soft overflow-hidden">
-              <div className="px-4 py-3 border-b border-ink-100 flex items-center justify-between bg-ink-50/60">
-                <div className="flex items-center gap-2 text-sm font-medium text-ink-800"><MapPin className="h-4 w-4 text-brand-700" /> Community issue map</div>
-                <span className="text-xs text-ink-500">Live data</span>
-              </div>
-              <div className="h-[340px]">
-                <MapContainer center={[23.7808, 90.4070]} zoom={11} style={{ height: '100%', width: '100%' }} scrollWheelZoom={false}>
-                  <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                  {(recent.data?.items || []).map(r => (
-                    <CircleMarker key={r.id} center={[r.latitude, r.longitude]} radius={8} pathOptions={{ color: '#33564c', fillColor: '#4f8473', fillOpacity: 0.8 }}>
-                      <Popup>
-                        <div className="text-sm">
-                          <p className="font-semibold">{r.title}</p>
-                          <p className="text-xs text-gray-600">{r.category_name}</p>
-                          <Link to={`/issues/${r.id}`} className="text-brand-700 underline text-xs">View report</Link>
-                        </div>
-                      </Popup>
-                    </CircleMarker>
-                  ))}
-                </MapContainer>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <SnowfallCabinHero
+        word="Your"
+        script="Community"
+        tagline="Discover local problems, report civic issues, and track real progress on a transparent public map."
+        stats={[
+          { label: 'Reports', value: String(s?.total_reports ?? '…') },
+          { label: 'Map', value: 'Live' },
+          { label: 'Tracked', value: String(s?.by_status?.resolved ?? '…') + ' resolved' },
+        ]}
+        onPrimary={() => navigate('/report/new')}
+        onSecondary={() => navigate('/map')}
+        right={<LightDarkPhoneMockup light={<CivicMiniScreen />} />}
+      />
 
       {/* How it works */}
       <section className="py-16 lg:py-20">
@@ -87,7 +106,7 @@ export default function HomePage() {
       </section>
 
       {/* Stats */}
-      <section className="py-14 bg-white border-y border-ink-100">
+      <section className="py-14 bg-transparent border-y border-ink-200/40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-8">
             <div>
@@ -193,7 +212,7 @@ export default function HomePage() {
       </section>
 
       {/* Recent reports */}
-      <section className="py-16">
+      <section className="py-16 bg-transparent">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-8">
             <div>

@@ -42,7 +42,8 @@ export default function ExplorePage() {
         <div>
           <p className="text-sm font-semibold text-brand-800 mb-2">Community reports</p>
           <h1 className="text-3xl font-bold text-ink-950">Explore issues</h1>
-          <p className="mt-2 text-ink-600">Browse civic reports submitted by the community. Filter by status, category, or location keyword.</p>
+          <p className="mt-2 text-ink-600">Browse documented civic issues and community reports. Filter by status, category, or location keyword.</p>
+          <p className="mt-2 text-xs text-ink-500"><span className="font-medium text-brand-800">Currently showing Bangladesh</span> — CivicPulse is designed for communities worldwide; this initial deployment focuses on Bangladesh.</p>
         </div>
         <Link to="/report/new"><Button>Report an Issue</Button></Link>
       </div>

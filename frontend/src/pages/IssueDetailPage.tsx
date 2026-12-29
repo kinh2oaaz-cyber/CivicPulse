@@ -49,8 +49,9 @@ export default function IssueDetailPage() {
                 <span className="text-xs font-medium text-brand-800 bg-brand-50 px-2 py-1 rounded">{r.category_name}</span>
                 <StatusBadge status={r.status} />
                 {r.is_demo && <span className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded">Demonstration data</span>}
+                {r.provenance_type === 'public_documented' && <span className="text-xs text-sky-800 bg-sky-50 px-2 py-1 rounded border border-sky-100">Publicly documented report</span>}
               </div>
-              <p className="text-xs text-ink-500">Reported {new Date(r.created_at).toLocaleString()}</p>
+              <p className="text-xs text-ink-500">{r.provenance_type === 'public_documented' ? 'Documented' : 'Reported'} {new Date(r.created_at).toLocaleString()}</p>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-ink-950">{r.title}</h1>
             <p className="mt-4 text-ink-700 whitespace-pre-wrap leading-relaxed">{r.description}</p>
@@ -59,6 +60,19 @@ export default function IssueDetailPage() {
               <MapPin className="h-4 w-4 text-brand-700" />
               <span>{r.location_label || `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}`}</span>
             </div>
+
+            {r.provenance_type === 'public_documented' && (
+              <div className="mt-5 rounded-lg border border-sky-100 bg-sky-50/50 p-4 text-sm">
+                <p className="font-medium text-ink-950">Source-documented civic issue</p>
+                <p className="mt-1 text-ink-700">This entry is based on publicly available reporting/documentation. It is not a citizen-submitted eyewitness report on CivicPulse, and it is not an official government confirmation.</p>
+                <dl className="mt-3 space-y-1 text-ink-700">
+                  {r.source_name && <div className="flex gap-2"><dt className="text-ink-500 min-w-24">Source</dt><dd>{r.source_name}</dd></div>}
+                  {r.source_published_at && <div className="flex gap-2"><dt className="text-ink-500 min-w-24">Published</dt><dd>{new Date(r.source_published_at).toLocaleDateString()}</dd></div>}
+                  {r.source_url && <div className="flex gap-2"><dt className="text-ink-500 min-w-24">Original link</dt><dd><a href={r.source_url} target="_blank" rel="noreferrer noopener" className="text-brand-800 underline underline-offset-2">View source</a></dd></div>}
+                </dl>
+                <p className="mt-3 text-xs text-ink-500">Current condition may have changed since the source was published.</p>
+              </div>
+            )}
 
             <div className="mt-6 flex flex-wrap gap-3">
               <Button
@@ -165,7 +179,7 @@ export default function IssueDetailPage() {
             <div className="h-[280px]">
               <MapContainer center={[r.latitude, r.longitude]} zoom={15} style={{ height: '100%', width: '100%' }} scrollWheelZoom={false}>
                 <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                <CircleMarker center={[r.latitude, r.longitude]} radius={12} pathOptions={{ color: '#17352f', fillColor: '#4f8473', fillOpacity: 0.9 }} />
+                <CircleMarker center={[r.latitude, r.longitude]} radius={12} pathOptions={{ color: '#1b344a', fillColor: '#4a84b3', fillOpacity: 0.9 }} />
               </MapContainer>
             </div>
           </Card>
@@ -176,7 +190,7 @@ export default function IssueDetailPage() {
               <div className="flex justify-between gap-4"><dt className="text-ink-500">Status</dt><dd><StatusBadge status={r.status} /></dd></div>
               <div className="flex justify-between gap-4"><dt className="text-ink-500">Category</dt><dd className="text-ink-900 text-right">{r.category_name}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-ink-500">Supporters</dt><dd className="text-ink-900">{r.support_count}</dd></div>
-              <div className="flex justify-between gap-4"><dt className="text-ink-500">Reporter</dt><dd className="text-ink-900">{r.owner_name || 'Community member'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-ink-500">{r.provenance_type === 'public_documented' ? 'Record type' : 'Reporter'}</dt><dd className="text-ink-900 text-right">{r.provenance_type === 'public_documented' ? 'Publicly documented' : (r.owner_name || 'Community member')}</dd></div>
               {r.verified_at && <div className="flex justify-between gap-4"><dt className="text-ink-500">Verified</dt><dd className="text-ink-900">{new Date(r.verified_at).toLocaleDateString()}</dd></div>}
               {r.resolved_at && <div className="flex justify-between gap-4"><dt className="text-ink-500">Resolved</dt><dd className="text-ink-900">{new Date(r.resolved_at).toLocaleDateString()}</dd></div>}
             </dl>

@@ -28,7 +28,24 @@ function jsonError(message: string, status = 400) {
 function getCorsOrigins(env: Env) {
   const raw = (env.CORS_ORIGINS || "*").trim();
   if (!raw || raw === "*") return "*";
-  return raw.split(",").map(s => s.trim()).filter(Boolean);
+  const list = raw.split(",").map(s => s.trim()).filter(Boolean);
+  return (origin: string) => {
+    if (list.includes(origin)) return origin;
+    // allow Cloudflare Pages previews for this project
+    if (/^https:\/\/[a-z0-9-]+\.civicpulse-bnl\.pages\.dev$/.test(origin)) return origin;
+    if (origin === 'https://civicpulse-bnl.pages.dev') return origin;
+    return "";
+  };
+}
+
+const rlHits = new Map<string, {count:number, reset:number}>();
+function rateLimit(key:string, limit:number, windowMs:number) {
+  const now = Date.now();
+  const cur = rlHits.get(key);
+  if (!cur || cur.reset <= now) { rlHits.set(key,{count:1, reset: now+windowMs}); return null; }
+  cur.count++;
+  if (cur.count > limit) return Math.max(1, Math.ceil((cur.reset-now)/1000));
+  return null;
 }
 
 app.use("*", async (c, next) => {
@@ -37,9 +54,29 @@ app.use("*", async (c, next) => {
     origin: origins as any,
     allowHeaders: ["Authorization", "Content-Type"],
     allowMethods: ["GET","POST","PATCH","PUT","DELETE","OPTIONS"],
+    maxAge: 86400,
     credentials: false,
   });
-  return mw(c, next);
+  await mw(c, next);
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
+  c.header("Cross-Origin-Resource-Policy", "same-site");
+});
+
+app.use("/api/*", async (c, next) => {
+  if (c.req.method === "OPTIONS") return next();
+  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "unknown";
+  const pth = new URL(c.req.url).pathname;
+  let limit = 120;
+  if (pth.includes("/auth/")) limit = 30;
+  if (pth.endsWith("/media")) limit = 20;
+  if (pth.includes("/admin/")) limit = 120;
+  if (pth.endsWith("/reports") && c.req.method === "POST") limit = 20;
+  const retry = rateLimit(`${ip}:${c.req.method}:${pth.startsWith("/api/v1/admin")?"admin":pth.startsWith("/api/v1/auth")?"auth":"gen"}`, limit, 60_000);
+  if (retry) return c.json({ detail: "Too many requests. Please try again later." }, 429, { "Retry-After": String(retry) });
+  await next();
 });
 
 app.get("/", (c) => c.json({ name: c.env.APP_NAME || "CivicPulse", status: "ok", docs: "/docs", api: c.env.API_V1_PREFIX || "/api/v1" }));
@@ -87,6 +124,10 @@ async function sbRpc(env: Env, fn: string, body: any) {
 function asInt(v: string | undefined, d: number) {
   const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d;
 }
+function isUuid(v: string) { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v); }
+const REPORT_STATUSES = new Set(["submitted","under_review","verified","in_progress","resolved","rejected"]);
+function cleanStatus(v: string | undefined) { const s = (v||"").trim(); return REPORT_STATUSES.has(s) ? s : ""; }
+function cleanQ(v: string | undefined) { return (v||"").trim().slice(0,120).replace(/[(),]/g," ").replace(/[\r\n]/g," ").trim(); }
 
 async function getOrCreateProfile(env: Env, userId: string, email: string | null, roleHint?: string) {
   const found = await sbFetch(env, "profiles", { query: { id: `eq.${userId}`, select: "*" } });
@@ -94,14 +135,15 @@ async function getOrCreateProfile(env: Env, userId: string, email: string | null
     const p = found.data[0];
     // touch last_sign_in_at best-effort
     if (!p.last_sign_in_at) {
-      await sbFetch(env, `profiles?id=eq.${userId}`, { method: "PATCH", prefer: "return=minimal", json: { last_sign_in_at: new Date().toISOString() } });
+      await sbFetch(env, `profiles?id=eq.${userId}`, { method: "PATCH", prefer: "return=minimal", json: { last_sign_in_at: new Date().toISOString(), updated_at: new Date().toISOString() } });
     }
     return p;
   }
   const role = (roleHint === "admin" || roleHint === "moderator" || roleHint === "citizen") ? roleHint : "citizen";
   const full_name = email ? email.split("@")[0].replace(/[._]/g, " ").replace(/\b\w/g, m => m.toUpperCase()) : null;
-  const ins = await sbFetch(env, "profiles", { method: "POST", prefer: "return=representation", json: { id: userId, full_name, role, is_active: true, last_sign_in_at: new Date().toISOString() } });
-  if (!ins.res.ok) throw new Error(`profile create failed: ${ins.text}`);
+  const now = new Date().toISOString();
+  const ins = await sbFetch(env, "profiles", { method: "POST", prefer: "return=representation", json: { id: userId, full_name, role, is_active: true, last_sign_in_at: now, created_at: now, updated_at: now } });
+  if (!ins.res.ok) throw new Error(`profile create failed`);
   return Array.isArray(ins.data) ? ins.data[0] : ins.data;
 }
 
@@ -180,11 +222,15 @@ async function getPrimaryMediaMap(env: Env, reportIds: string[]) {
 }
 
 function shapeReport(row:any, category:any, supportCount=0, media:any[]=[], followed=false, supported=false, updates:any[]=[]) {
+  const mediaArr = (media||[]).map((m:any)=>({ ...m }));
+  const primary = mediaArr.find((m:any)=>m.is_primary) || mediaArr[0] || null;
   return {
     ...row,
+    category_name: category?.name || null,
+    primary_image_url: primary?.public_url || null,
     category,
     support_count: supportCount,
-    media: (media||[]).map((m:any)=>({ ...m })),
+    media: mediaArr,
     updates: (updates||[]).map((u:any)=>({ ...u })),
     followed_by_me: followed,
     supported_by_me: supported,
@@ -194,6 +240,37 @@ function shapeReport(row:any, category:any, supportCount=0, media:any[]=[], foll
 api.get("/categories", async (c) => {
   const { list } = await getCategoryMap(c.env);
   return c.json(list);
+});
+
+api.post("/auth/register", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const email = String(body.email || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  const full_name = String(body.full_name || "").trim().slice(0, 120) || null;
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonError("Valid email is required", 400);
+  if (password.length < 8) return jsonError("Password must be at least 8 characters", 400);
+
+  const res = await fetch(`${c.env.SUPABASE_URL}/auth/v1/admin/users`, {
+    method: "POST",
+    headers: {
+      "apikey": c.env.SUPABASE_SERVICE_ROLE_KEY,
+      "Authorization": `Bearer ${c.env.SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email, password, email_confirm: true, user_metadata: { full_name: full_name || undefined } }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = String(data?.msg || data?.message || data?.error_description || "Could not create account");
+    if (/already|exists|registered/i.test(msg)) return jsonError("An account with this email already exists.", 409);
+    return jsonError("Could not create account. Please try again.", 400);
+  }
+  const userId = data?.id;
+  if (userId) {
+    const now = new Date().toISOString();
+    await sbFetch(c.env, "profiles", { method: "POST", prefer: "resolution=merge-duplicates,return=minimal", json: { id: userId, full_name, role: "citizen", is_active: true, created_at: now, updated_at: now } });
+  }
+  return c.json({ ok: true });
 });
 
 api.get("/auth/me", async (c) => {
@@ -206,14 +283,14 @@ api.get("/auth/me/reports", async (c) => {
   const page = asInt(c.req.query("page"), 1);
   const pageSize = Math.min(asInt(c.req.query("page_size"), 20), 100);
   const from = (page-1)*pageSize; const to = from + pageSize - 1;
-  const r = await sbFetch(c.env, "reports", { query: { select: "*", reporter_id: `eq.${a.id}`, order: "created_at.desc", offset: String(from), limit: String(pageSize) }, headers: { Prefer: "count=exact" } as any });
+  const r = await sbFetch(c.env, "reports", { query: { select: "*", user_id: `eq.${a.id}`, order: "created_at.desc", offset: String(from), limit: String(pageSize) }, headers: { Prefer: "count=exact" } as any });
   if (!r.res.ok) return jsonError("Failed to load reports", 500);
   const rows = Array.isArray(r.data) ? r.data : [];
   const total = Number(r.res.headers.get("content-range")?.split("/")?.[1] || rows.length);
   const { byId } = await getCategoryMap(c.env);
   const supportMap = await getSupportCountMap(c.env, rows.map((x:any)=>x.id));
   const mediaMap = await getPrimaryMediaMap(c.env, rows.map((x:any)=>x.id));
-  return c.json({ items: rows.map((row:any)=>shapeReport(row, byId.get(row.category_id)||null, supportMap.get(row.id)||0, mediaMap.get(row.id)||[])), meta: pageMeta(total,page,pageSize) });
+  return c.json({ items: rows.map((row:any)=>shapeReport(row, byId.get(row.category_id)||null, supportMap.get(row.id)||0, mediaMap.get(row.id)||[])), pagination: pageMeta(total,page,pageSize) });
 });
 
 api.get("/me/follows", async (c) => {
@@ -239,6 +316,7 @@ api.get("/notifications", async (c) => {
 api.post("/notifications/:id/read", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const r = await sbFetch(c.env, `notifications?id=eq.${id}&user_id=eq.${a.id}`, { method: "PATCH", prefer: "return=representation", json: { is_read: true } });
   if (!r.res.ok) return jsonError("Failed to update notification", 500);
   const row = Array.isArray(r.data) ? r.data[0] : r.data;
@@ -272,14 +350,15 @@ api.get("/analytics/public", async (c) => {
 api.get("/reports", async (c) => {
   const page = asInt(c.req.query("page"), 1);
   const pageSize = Math.min(asInt(c.req.query("page_size"), 20), 100);
-  const status = c.req.query("status");
-  const categoryId = c.req.query("category_id");
-  const q = (c.req.query("q") || "").trim();
+  const status = cleanStatus(c.req.query("status"));
+  const categoryIdRaw = (c.req.query("category_id") || "").trim();
+  const categoryId = isUuid(categoryIdRaw) ? categoryIdRaw : "";
+  const q = cleanQ(c.req.query("q"));
   const sort = c.req.query("sort") || "newest";
   const query: Record<string,string> = { select: "*", limit: String(pageSize), offset: String((page-1)*pageSize) };
   if (status) query.status = `eq.${status}`;
   if (categoryId) query.category_id = `eq.${categoryId}`;
-  if (q) query.or = `(title.ilike.*${q.replace(/[,()]/g," ")}*,description.ilike.*${q.replace(/[,()]/g," ")}*,location_label.ilike.*${q.replace(/[,()]/g," ")}*)`;
+  if (q) query.or = `(title.ilike.*${q}*,description.ilike.*${q}*,location_label.ilike.*${q}*)`;
   if (sort === "oldest") query.order = "created_at.asc";
   else if (sort === "most_supported") query.order = "created_at.desc"; // fallback; support sort handled below
   else query.order = "created_at.desc";
@@ -292,13 +371,13 @@ api.get("/reports", async (c) => {
   const mediaMap = await getPrimaryMediaMap(c.env, rows.map((x:any)=>x.id));
   let items = rows.map((row:any)=>shapeReport(row, byId.get(row.category_id)||null, supportMap.get(row.id)||0, mediaMap.get(row.id)||[]));
   if (sort === "most_supported") items.sort((a:any,b:any)=>(b.support_count-a.support_count) || (new Date(b.created_at).getTime()-new Date(a.created_at).getTime()));
-  return c.json({ items, meta: pageMeta(total,page,pageSize) });
+  return c.json({ items, pagination: pageMeta(total,page,pageSize) });
 });
 
 api.get("/reports/map", async (c) => {
   const minLat = Number(c.req.query("min_lat")); const maxLat = Number(c.req.query("max_lat"));
   const minLng = Number(c.req.query("min_lng")); const maxLng = Number(c.req.query("max_lng"));
-  const status = c.req.query("status"); const categoryId = c.req.query("category_id");
+  const status = cleanStatus(c.req.query("status")); const categoryIdRaw = (c.req.query("category_id")||"").trim(); const categoryId = isUuid(categoryIdRaw) ? categoryIdRaw : "";
   const query: Record<string,string> = { select: "*", limit: "300", order: "created_at.desc" };
   if (Number.isFinite(minLat)) query["latitude"] = `gte.${minLat}`;
   if (Number.isFinite(maxLat)) query["latitude"] = (query["latitude"] ? `${query["latitude"]},lte.${maxLat}` : `lte.${maxLat}`);
@@ -326,20 +405,23 @@ api.post("/reports", async (c) => {
   const description = String(body.description || "").trim();
   const category_id = String(body.category_id || "").trim();
   const latitude = Number(body.latitude); const longitude = Number(body.longitude);
-  if (title.length < 8) return jsonError("Title is too short", 400);
-  if (description.length < 20) return jsonError("Description is too short", 400);
-  if (!category_id) return jsonError("Category is required", 400);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return jsonError("Location is required", 400);
+  const location_label = body.location_label ? String(body.location_label).trim().slice(0,180) : null;
+  if (title.length < 8 || title.length > 160) return jsonError("Title must be 8-160 characters", 400);
+  if (description.length < 20 || description.length > 5000) return jsonError("Description must be 20-5000 characters", 400);
+  if (!isUuid(category_id)) return jsonError("Valid category is required", 400);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return jsonError("Valid location is required", 400);
   const cat = await sbFetch(c.env, "categories", { query: { id: `eq.${category_id}`, select: "id" } });
   if (!cat.res.ok || !Array.isArray(cat.data) || !cat.data[0]) return jsonError("Invalid category_id", 400);
+  const nowIso = new Date().toISOString();
   const ins = await sbFetch(c.env, "reports", { method: "POST", prefer: "return=representation", json: {
-    reporter_id: a.id, category_id, title, description, status: "submitted",
-    latitude, longitude, location_label: body.location_label || null, is_demo: false,
+    id: crypto.randomUUID(), user_id: a.id, category_id, title, description, status: "submitted",
+    latitude, longitude, location_label, is_demo: false,
+    created_at: nowIso, updated_at: nowIso,
   }});
   if (!ins.res.ok) return jsonError("Failed to create report", 500);
   const report = Array.isArray(ins.data) ? ins.data[0] : ins.data;
   // initial update
-  await sbFetch(c.env, "report_updates", { method: "POST", prefer: "return=minimal", json: { report_id: report.id, actor_id: a.id, new_status: "submitted", public_note: "Report submitted." } });
+  await sbFetch(c.env, "report_updates", { method: "POST", prefer: "return=minimal", json: { id: crypto.randomUUID(), report_id: report.id, actor_id: a.id, status: "submitted", note_public: "Report submitted.", created_at: new Date().toISOString() } });
   // compute relations (deterministic)
   await computeAndStoreRelations(c.env, report.id).catch(()=>{});
   return c.json(report);
@@ -347,6 +429,7 @@ api.post("/reports", async (c) => {
 
 api.get("/reports/:id", async (c) => {
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const r = await sbFetch(c.env, "reports", { query: { id: `eq.${id}`, select: "*" } });
   if (!r.res.ok || !Array.isArray(r.data) || !r.data[0]) return jsonError("Report not found", 404);
   const row = r.data[0];
@@ -372,6 +455,7 @@ api.get("/reports/:id", async (c) => {
 api.get("/reports/:id/support", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const s = await sbFetch(c.env, "report_supports", { query: { report_id: `eq.${id}`, user_id: `eq.${a.id}`, select: "report_id" } });
   const count = await sbFetch(c.env, "report_supports", { query: { report_id: `eq.${id}`, select: "report_id" }, headers: { Prefer: "count=exact" } as any });
   const supportCount = Number(count.res.headers.get("content-range")?.split("/")?.[1] || (Array.isArray(count.data)?count.data.length:0));
@@ -381,11 +465,12 @@ api.get("/reports/:id/support", async (c) => {
 api.post("/reports/:id/support", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const existing = await sbFetch(c.env, "report_supports", { query: { report_id: `eq.${id}`, user_id: `eq.${a.id}`, select: "report_id" } });
   if (Array.isArray(existing.data) && existing.data[0]) {
     await sbFetch(c.env, `report_supports?report_id=eq.${id}&user_id=eq.${a.id}`, { method: "DELETE" });
   } else {
-    await sbFetch(c.env, "report_supports", { method: "POST", prefer: "return=minimal", json: { report_id: id, user_id: a.id } });
+    await sbFetch(c.env, "report_supports", { method: "POST", prefer: "return=minimal", json: { id: crypto.randomUUID(), report_id: id, user_id: a.id, created_at: new Date().toISOString() } });
   }
   const count = await sbFetch(c.env, "report_supports", { query: { report_id: `eq.${id}`, select: "report_id" }, headers: { Prefer: "count=exact" } as any });
   const supportCount = Number(count.res.headers.get("content-range")?.split("/")?.[1] || (Array.isArray(count.data)?count.data.length:0));
@@ -396,9 +481,10 @@ api.post("/reports/:id/support", async (c) => {
 api.post("/reports/:id/follow", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const existing = await sbFetch(c.env, "report_follows", { query: { report_id: `eq.${id}`, user_id: `eq.${a.id}`, select: "report_id" } });
   if (!(Array.isArray(existing.data) && existing.data[0])) {
-    await sbFetch(c.env, "report_follows", { method: "POST", prefer: "return=minimal", json: { report_id: id, user_id: a.id } });
+    await sbFetch(c.env, "report_follows", { method: "POST", prefer: "return=minimal", json: { id: crypto.randomUUID(), report_id: id, user_id: a.id, created_at: new Date().toISOString() } });
   }
   return c.json({ following: true });
 });
@@ -406,6 +492,7 @@ api.post("/reports/:id/follow", async (c) => {
 api.delete("/reports/:id/follow", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   await sbFetch(c.env, `report_follows?report_id=eq.${id}&user_id=eq.${a.id}`, { method: "DELETE" });
   return c.json({ following: false });
 });
@@ -434,31 +521,34 @@ async function computeAndStoreRelations(env: Env, reportId: string) {
   const rows = Array.isArray(others.data) ? others.data : [];
   for (const other of rows) {
     const { score, reasons } = scoreRelation(report, other);
-    if (score < 20) continue;
-    const low = report.id < other.id ? report.id : other.id;
-    const high = report.id < other.id ? other.id : report.id;
-    // upsert by unique pair
-    const existing = await sbFetch(env, "report_relations", { query: { report_low_id: `eq.${low}`, report_high_id: `eq.${high}`, select: "id" } });
+    if (score < 40) continue;
+    const aId = report.id < other.id ? report.id : other.id;
+    const bId = report.id < other.id ? other.id : report.id;
+    const existing = await sbFetch(env, "report_relations", { query: { report_a_id: `eq.${aId}`, report_b_id: `eq.${bId}`, select: "id,review_status" } });
     if (Array.isArray(existing.data) && existing.data[0]) {
-      await sbFetch(env, `report_relations?id=eq.${existing.data[0].id}`, { method:"PATCH", prefer:"return=minimal", json:{ score, reasons, status:"pending" } });
+      await sbFetch(env, `report_relations?id=eq.${existing.data[0].id}`, { method:"PATCH", prefer:"return=minimal", json:{ similarity_score: score, reason: reasons } });
     } else {
-      await sbFetch(env, "report_relations", { method:"POST", prefer:"return=minimal", json:{ report_low_id: low, report_high_id: high, score, reasons, status:"pending" } });
+      await sbFetch(env, "report_relations", { method:"POST", prefer:"return=minimal", json:{ id: crypto.randomUUID(), report_a_id: aId, report_b_id: bId, similarity_score: score, reason: reasons, review_status:"pending", created_at: new Date().toISOString() } });
     }
   }
 }
 
 api.get("/intelligence/reports/:id/related", async (c) => {
   const id = c.req.param("id");
-  const rel = await sbFetch(c.env, "report_relations", { query: { or: `(report_low_id.eq.${id},report_high_id.eq.${id})`, select: "*", order: "score.desc", limit: "20" } });
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
+  const rel = await sbFetch(c.env, "report_relations", { query: { or: `(report_a_id.eq.${id},report_b_id.eq.${id})`, select: "*", order: "similarity_score.desc", limit: "20" } });
   const rows = Array.isArray(rel.data) ? rel.data : [];
   const { byId } = await getCategoryMap(c.env);
   const out:any[] = [];
   for (const r of rows) {
-    const otherId = r.report_low_id === id ? r.report_high_id : r.report_low_id;
+    const otherId = r.report_a_id === id ? r.report_b_id : r.report_a_id;
     const rr = await sbFetch(c.env, "reports", { query: { id:`eq.${otherId}`, select:"*" } });
     const other = Array.isArray(rr.data) ? rr.data[0] : null;
     if (!other) continue;
-    out.push({ id:r.id, report: shapeReport(other, byId.get(other.category_id)||null, 0, []), score: r.score, reasons: r.reasons||{}, review_status: r.status||"pending" });
+    const reason = r.reason || {};
+    const bd = reason.score_breakdown || {};
+    const text = `Distance ${reason.distance_km ?? "?"}km; same category: ${reason.same_category ? "yes":"no"}; shared keywords: ${reason.shared_keywords ?? 0}.`;
+    out.push({ relation_id:r.id, report: shapeReport(other, byId.get(other.category_id)||null, 0, []), similarity_score: r.similarity_score, score_breakdown: bd, reason_text: text, review_status: r.review_status||"pending" });
   }
   return c.json(out);
 });
@@ -466,26 +556,35 @@ api.get("/intelligence/reports/:id/related", async (c) => {
 api.post("/intelligence/reports/:id/related/refresh", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   if (!["moderator","admin"].includes(a.role)) return jsonError("Insufficient permissions", 403);
-  await computeAndStoreRelations(c.env, c.req.param("id"));
+  const rid = c.req.param("id"); if (!isUuid(rid)) return jsonError("Invalid id", 400);
+  await computeAndStoreRelations(c.env, rid);
   return c.json({ ok: true });
 });
 
 api.post("/reports/:id/media", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   const reportId = c.req.param("id");
-  const reportRes = await sbFetch(c.env, "reports", { query: { id:`eq.${reportId}`, select:"id,reporter_id" } });
+  if (!isUuid(reportId)) return jsonError("Invalid id", 400);
+  const reportRes = await sbFetch(c.env, "reports", { query: { id:`eq.${reportId}`, select:"id,user_id" } });
   const report = Array.isArray(reportRes.data) ? reportRes.data[0] : null;
   if (!report) return jsonError("Report not found", 404);
-  if (report.reporter_id !== a.id && !["admin","moderator"].includes(a.role)) return jsonError("Insufficient permissions", 403);
+  if (report.user_id !== a.id && !["admin","moderator"].includes(a.role)) return jsonError("Insufficient permissions", 403);
   const form = await c.req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) return jsonError("File is required", 400);
   const allowed = ["image/jpeg","image/png","image/webp"];
-  if (!allowed.includes(file.type)) return jsonError("Unsupported image type. Use JPEG, PNG, or WEBP.", 400);
+  const declared = (file.type || "").toLowerCase();
+  if (!allowed.includes(declared)) return jsonError("Unsupported image type. Use JPEG, PNG, or WEBP.", 400);
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!bytes.length) return jsonError("Empty file", 400);
   if (bytes.length > 5*1024*1024) return jsonError("Image too large (max 5MB)", 400);
-  const ext = file.type === "image/jpeg" ? "jpg" : file.type === "image/png" ? "png" : "webp";
+  const sig = Array.from(bytes.slice(0,12));
+  const sniffed = (sig[0]===0xff && sig[1]===0xd8 && sig[2]===0xff) ? "image/jpeg"
+    : (sig[0]===0x89 && sig[1]===0x50 && sig[2]===0x4e && sig[3]===0x47) ? "image/png"
+    : (sig[0]===0x52 && sig[1]===0x49 && sig[2]===0x46 && sig[3]===0x46 && sig[8]===0x57 && sig[9]===0x45 && sig[10]===0x42 && sig[11]===0x50) ? "image/webp"
+    : null;
+  if (!sniffed || sniffed !== declared) return jsonError("File content type does not match image signature.", 400);
+  const ext = sniffed === "image/jpeg" ? "jpg" : sniffed === "image/png" ? "png" : "webp";
   const path = `reports/${reportId}/${crypto.randomUUID().replace(/-/g,"")}.${ext}`;
   const bucket = c.env.SUPABASE_STORAGE_BUCKET || "report-media";
   const base = c.env.SUPABASE_URL.replace(/\/$/, "");
@@ -498,7 +597,7 @@ api.post("/reports/:id/media", async (c) => {
   if (!up.ok) return jsonError(`Storage upload failed (${up.status})`, 502);
   const publicUrl = `${base}/storage/v1/object/public/${bucket}/${path}`;
   const ins = await sbFetch(c.env, "report_media", { method:"POST", prefer:"return=representation", json: {
-    report_id: reportId, storage_path: path, public_url: publicUrl, mime_type: file.type, size_bytes: bytes.length, is_primary: true
+    id: crypto.randomUUID(), report_id: reportId, storage_path: path, public_url: publicUrl, mime_type: sniffed, size_bytes: bytes.length, is_primary: true, created_at: new Date().toISOString()
   }});
   if (!ins.res.ok) return jsonError("Failed to save media record", 500);
   const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
@@ -521,12 +620,12 @@ api.get("/admin/reports", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   if (!["moderator","admin"].includes(a.role)) return jsonError("Insufficient permissions", 403);
   const page = asInt(c.req.query("page"), 1); const pageSize = Math.min(asInt(c.req.query("page_size"), 30), 100);
-  const status = c.req.query("status"); const q = (c.req.query("q")||"").trim();
+  const status = cleanStatus(c.req.query("status")); const q = cleanQ(c.req.query("q"));
   const url = new URL(c.env.SUPABASE_URL.replace(/\/$/, "") + "/rest/v1/reports");
   url.searchParams.set("select","*"); url.searchParams.set("order","created_at.desc");
   url.searchParams.set("limit", String(pageSize)); url.searchParams.set("offset", String((page-1)*pageSize));
   if (status) url.searchParams.set("status", `eq.${status}`);
-  if (q) url.searchParams.set("or", `(title.ilike.*${q.replace(/[,()]/g," ")}*,description.ilike.*${q.replace(/[,()]/g," ")}*,location_label.ilike.*${q.replace(/[,()]/g," ")}*)`);
+  if (q) url.searchParams.set("or", `(title.ilike.*${q}*,description.ilike.*${q}*,location_label.ilike.*${q}*)`);
   const res = await fetch(url.toString(), { headers: { ...sbHeaders(c.env), Prefer: "count=exact" } });
   const rows = res.ok ? await res.json() : [];
   const total = Number(res.headers.get("content-range")?.split("/")?.[1] || (Array.isArray(rows)?rows.length:0));
@@ -534,34 +633,40 @@ api.get("/admin/reports", async (c) => {
   const supportMap = await getSupportCountMap(c.env, (Array.isArray(rows)?rows:[]).map((x:any)=>x.id));
   const mediaMap = await getPrimaryMediaMap(c.env, (Array.isArray(rows)?rows:[]).map((x:any)=>x.id));
   const items = (Array.isArray(rows)?rows:[]).map((row:any)=>shapeReport(row, byId.get(row.category_id)||null, supportMap.get(row.id)||0, mediaMap.get(row.id)||[]));
-  return c.json({ items, meta: pageMeta(total,page,pageSize) });
+  return c.json({ items, pagination: pageMeta(total,page,pageSize) });
 });
 
 api.patch("/admin/reports/:id/status", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   if (!["moderator","admin"].includes(a.role)) return jsonError("Insufficient permissions", 403);
-  const id = c.req.param("id"); const body:any = await c.req.json().catch(()=>({}));
+  const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
+  const body:any = await c.req.json().catch(()=>({}));
   const to = String(body.status || "");
   if (!canTransition("", to) && !["submitted","under_review","verified","in_progress","resolved","rejected"].includes(to)) return jsonError("Invalid status", 400);
   const curRes = await sbFetch(c.env, "reports", { query: { id:`eq.${id}`, select:"*" } });
   const report = Array.isArray(curRes.data) ? curRes.data[0] : null;
   if (!report) return jsonError("Report not found", 404);
   if (!canTransition(report.status, to)) return jsonError(`Invalid status transition: ${report.status} -> ${to}`, 400);
-  const patch: any = { status: to, last_status_changed_at: new Date().toISOString() };
+  const nowIso = new Date().toISOString();
+  const patch: any = { status: to, updated_at: nowIso };
+  if (to === 'verified') patch.verified_at = nowIso;
+  if (to === 'resolved') patch.resolved_at = nowIso;
   const upd = await sbFetch(c.env, `reports?id=eq.${id}`, { method:"PATCH", prefer:"return=representation", json: patch });
   if (!upd.res.ok) return jsonError("Failed to update report", 500);
   const updated = Array.isArray(upd.data) ? upd.data[0] : upd.data;
-  const note = body.note_public ? String(body.note_public) : `Status changed to ${to}.`;
-  await sbFetch(c.env, "report_updates", { method:"POST", prefer:"return=minimal", json: { report_id:id, actor_id:a.id, old_status:report.status, new_status:to, public_note: note, moderator_note: body.note_internal || null } });
-  await sbFetch(c.env, "moderation_logs", { method:"POST", prefer:"return=minimal", json: { actor_id:a.id, action:"report.status_changed", entity_type:"report", entity_id:id, metadata:{from:report.status,to} } });
+  const note = body.note_public ? String(body.note_public).slice(0,500) : `Status changed to ${to}.`;
+  await sbFetch(c.env, "report_updates", { method:"POST", prefer:"return=minimal", json: { id: crypto.randomUUID(), report_id:id, actor_id:a.id, status: to, note_public: note, created_at: new Date().toISOString() } });
+  await sbFetch(c.env, "moderation_logs", { method:"POST", prefer:"return=minimal", json: { id: crypto.randomUUID(), actor_id:a.id, report_id:id, action:"status_change", previous_value: report.status, new_value: to, note_private: body.note_private ? String(body.note_private).slice(0,500) : null, created_at: new Date().toISOString() } });
   // notifications: reporter + followers
   const title = `Report status updated: ${to.replace("_"," ")}`;
-  const msg = body.note_public ? String(body.note_public) : `Your report status is now ${to.replace("_"," ")}.`;
+  const msg = body.note_public ? String(body.note_public).slice(0,500) : `Your report status is now ${to.replace("_"," ")}.`;
   const notifs:any[] = [];
-  if (report.reporter_id) notifs.push({ user_id: report.reporter_id, report_id:id, type:"report_status_changed", title, body: msg });
+  const nowN = new Date().toISOString();
+  if (report.user_id) notifs.push({ id: crypto.randomUUID(), user_id: report.user_id, report_id:id, type:"report_status_changed", title, body: msg, is_read:false, created_at: nowN });
   const followers = await sbFetch(c.env, "report_follows", { query: { report_id:`eq.${id}`, select:"user_id" } });
   for (const f of (Array.isArray(followers.data)?followers.data:[])) {
-    if (f.user_id !== report.reporter_id) notifs.push({ user_id:f.user_id, report_id:id, type:"report_status_changed", title, body: msg });
+    if (f.user_id !== report.user_id) notifs.push({ id: crypto.randomUUID(), user_id:f.user_id, report_id:id, type:"report_status_changed", title, body: msg, is_read:false, created_at: nowN });
   }
   if (notifs.length) await sbFetch(c.env, "notifications", { method:"POST", prefer:"return=minimal", json: notifs });
   return c.json(updated);
@@ -579,6 +684,7 @@ api.patch("/admin/users/:id", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   if (a.role !== "admin") return jsonError("Insufficient permissions", 403);
   const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
   const body:any = await c.req.json().catch(()=>({}));
   const patch:any = {};
   if (body.role && ["citizen","moderator","admin"].includes(body.role)) patch.role = body.role;
@@ -587,7 +693,7 @@ api.patch("/admin/users/:id", async (c) => {
   if (!r.res.ok) return jsonError("Failed to update user", 500);
   const row = Array.isArray(r.data) ? r.data[0] : r.data;
   if (!row) return jsonError("User not found", 404);
-  await sbFetch(c.env, "moderation_logs", { method:"POST", prefer:"return=minimal", json: { actor_id:a.id, action:"user.updated", entity_type:"profile", entity_id:id, metadata: patch } });
+  await sbFetch(c.env, "moderation_logs", { method:"POST", prefer:"return=minimal", json: { id: crypto.randomUUID(), actor_id:a.id, target_user_id:id, action:"user_update", previous_value: null, new_value: JSON.stringify(patch), created_at: new Date().toISOString() } });
   return c.json(row);
 });
 
@@ -609,12 +715,12 @@ api.get("/admin/relations", async (c) => {
   const out:any[] = [];
   for (const rel of rows) {
     const [l,h] = await Promise.all([
-      sbFetch(c.env, "reports", { query:{ id:`eq.${rel.report_low_id}`, select:"*" } }),
-      sbFetch(c.env, "reports", { query:{ id:`eq.${rel.report_high_id}`, select:"*" } }),
+      sbFetch(c.env, "reports", { query:{ id:`eq.${rel.report_a_id}`, select:"*" } }),
+      sbFetch(c.env, "reports", { query:{ id:`eq.${rel.report_b_id}`, select:"*" } }),
     ]);
     const low = Array.isArray(l.data)?l.data[0]:null; const high = Array.isArray(h.data)?h.data[0]:null;
     if (!low || !high) continue;
-    out.push({ ...rel, review_status: rel.status, report_low: shapeReport(low, byId.get(low.category_id)||null), report_high: shapeReport(high, byId.get(high.category_id)||null) });
+    out.push({ ...rel, review_status: rel.review_status, report_low: shapeReport(low, byId.get(low.category_id)||null), report_high: shapeReport(high, byId.get(high.category_id)||null) });
   }
   return c.json(out);
 });
@@ -622,14 +728,16 @@ api.get("/admin/relations", async (c) => {
 api.post("/admin/relations/:id/review", async (c) => {
   const a = await requireAuth(c); if (a instanceof Response) return a;
   if (!["moderator","admin"].includes(a.role)) return jsonError("Insufficient permissions", 403);
-  const id = c.req.param("id"); const body:any = await c.req.json().catch(()=>({}));
+  const id = c.req.param("id");
+  if (!isUuid(id)) return jsonError("Invalid id", 400);
+  const body:any = await c.req.json().catch(()=>({}));
   const review_status = String(body.review_status || "");
   if (!['pending','confirmed','dismissed'].includes(review_status)) return jsonError('Invalid review_status', 400);
-  const r = await sbFetch(c.env, `report_relations?id=eq.${id}`, { method:"PATCH", prefer:"return=representation", json:{ status: review_status, reviewed_by: a.id, reviewed_at: new Date().toISOString() } });
+  const r = await sbFetch(c.env, `report_relations?id=eq.${id}`, { method:"PATCH", prefer:"return=representation", json:{ review_status, reviewed_by: a.id, reviewed_at: new Date().toISOString() } });
   if (!r.res.ok) return jsonError("Failed to update relation", 500);
   const row = Array.isArray(r.data)?r.data[0]:r.data;
   if (!row) return jsonError('Relation not found', 404);
-  return c.json({ ...row, review_status: row.status });
+  return c.json({ ...row, review_status: row.review_status });
 });
 
 api.get("/analytics/admin/overview", async (c) => {

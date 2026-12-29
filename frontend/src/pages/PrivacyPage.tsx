@@ -8,7 +8,7 @@ export default function PrivacyPage() {
       <div className="mt-8 space-y-5">
         <Card className="p-6 space-y-3 text-sm text-ink-700 leading-relaxed">
           <h2 className="text-base font-semibold text-ink-950">Information we collect</h2>
-          <p><strong>Account data:</strong> email and authentication identifiers are handled by Supabase Auth. CivicPulse stores a profile record (name, role, avatar URL if provided) linked to your auth user ID.</p>
+          <p><strong>Account data:</strong> email and authentication identifiers are handled by the authentication provider. CivicPulse stores a profile record (name, role, avatar URL if provided) linked to your auth user ID.</p>
           <p><strong>Reports:</strong> title, description, category, location coordinates/label, timestamps, status history, and optional images you upload.</p>
           <p><strong>Interactions:</strong> supports/follows and notifications related to your account.</p>
         </Card>

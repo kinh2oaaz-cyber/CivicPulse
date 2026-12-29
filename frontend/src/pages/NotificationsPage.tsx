@@ -29,7 +29,7 @@ export default function NotificationsPage() {
        !q.data?.length ? <EmptyState title="No notifications" description="When a report you follow or own is updated, you'll see it here." /> : (
         <div className="space-y-3">
           {q.data.map(n => (
-            <Card key={n.id} className={`p-4 ${n.is_read ? 'bg-white' : 'bg-brand-50/40 border-brand-100'}`}>
+            <Card key={n.id} className={`p-4 ${n.is_read ? 'bg-[#f4f8fb]/80' : 'bg-brand-50/40 border-brand-100'}`}>
               <div className="flex items-start gap-3">
                 <div className={`mt-0.5 h-9 w-9 rounded-full flex items-center justify-center flex-shrink-0 ${n.is_read ? 'bg-ink-100' : 'bg-brand-100'}`}>
                   <Bell className={`h-4 w-4 ${n.is_read ? 'text-ink-500' : 'text-brand-800'}`} />

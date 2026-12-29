@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Button, Card, Input, Label } from '@/components/ui';
+import KeycapButton from '@/components/ui/keycap-button';
 import { supabase } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -26,7 +27,7 @@ export default function LoginPage() {
 
   const resetPassword = async () => {
     setError(null); setResetMsg(null);
-    if (!supabase) { setError('Password reset requires Supabase to be configured.'); return; }
+    if (!supabase) { setError('Password reset is not available in this environment.'); return; }
     if (!email) { setError('Enter your email first.'); return; }
     const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + '/login' });
     if (error) setError(error.message); else setResetMsg('Password reset email sent (if the account exists).');
@@ -47,7 +48,7 @@ export default function LoginPage() {
 
         {!configured && (
           <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-100 text-xs text-amber-800">
-            Supabase Auth is not configured in the frontend. You can still use local dev sign-in if the backend has <code>AUTH_DEV_BYPASS=true</code>.
+            Sign-in is not fully configured in this environment. You can use local dev sign-in if enabled.
           </div>
         )}
 
@@ -57,7 +58,7 @@ export default function LoginPage() {
         <form className="mt-6 space-y-4" onSubmit={onSubmit}>
           <div><Label htmlFor="email">Email</Label><Input id="email" type="email" value={email} onChange={e => setEmail(e.target.value)} required /></div>
           <div><Label htmlFor="password">Password</Label><Input id="password" type="password" value={password} onChange={e => setPassword(e.target.value)} required /></div>
-          <Button type="submit" className="w-full" disabled={loading || !configured}>{loading ? 'Signing in...' : 'Sign in'}</Button>
+          <KeycapButton type="submit" tone="dark" className="w-full" loading={loading} disabled={!configured}>Sign in</KeycapButton>
         </form>
 
         <div className="mt-4 flex items-center justify-between text-sm">

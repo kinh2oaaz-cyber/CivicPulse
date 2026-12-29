@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from '@/components/layout/Layout';
+import { AdminLayout } from '@/components/layout/AdminLayout';
 import { useAuth } from '@/features/auth/AuthContext';
 import HomePage from '@/pages/HomePage';
 import ExplorePage from '@/pages/ExplorePage';
@@ -11,6 +12,7 @@ import ReportIssuePage from '@/pages/ReportIssuePage';
 import DashboardPage from '@/pages/DashboardPage';
 import NotificationsPage from '@/pages/NotificationsPage';
 import AdminPage from '@/pages/AdminPage';
+import AdminOverviewPage from '@/pages/AdminOverviewPage';
 import AboutPage from '@/pages/AboutPage';
 import PrivacyPage from '@/pages/PrivacyPage';
 import TermsPage from '@/pages/TermsPage';
@@ -40,8 +42,15 @@ export default function App() {
         <Route path="/report/new" element={<Protected><ReportIssuePage /></Protected>} />
         <Route path="/dashboard" element={<Protected><DashboardPage /></Protected>} />
         <Route path="/notifications" element={<Protected><NotificationsPage /></Protected>} />
-        <Route path="/admin" element={<Protected roles={['admin', 'moderator']}><AdminPage /></Protected>} />
         <Route path="*" element={<div className="max-w-3xl mx-auto px-4 py-20 text-center"><h1 className="text-2xl font-bold text-ink-950">Page not found</h1><p className="mt-2 text-ink-600">The page you requested does not exist.</p></div>} />
+      </Route>
+
+      <Route path="/cp-48392017" element={<Protected roles={['admin', 'moderator']}><AdminLayout /></Protected>}>
+        <Route index element={<AdminOverviewPage />} />
+        <Route path="moderation" element={<AdminPage defaultTab="queue" />} />
+        <Route path="users" element={<AdminPage defaultTab="users" />} />
+        <Route path="logs" element={<AdminPage defaultTab="logs" />} />
+        <Route path="*" element={<Navigate to="/cp-48392017" replace />} />
       </Route>
     </Routes>
   );

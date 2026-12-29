@@ -8,10 +8,10 @@ import { Link } from 'react-router-dom';
 
 const STATUSES = ['submitted','under_review','verified','in_progress','resolved','rejected'] as const;
 
-export default function AdminPage() {
+export default function AdminPage({ defaultTab = 'queue' }: { defaultTab?: 'queue' | 'relations' | 'users' | 'logs' }) {
   const { profile } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'queue' | 'relations' | 'users' | 'logs'>('queue');
+  const [tab, setTab] = useState<'queue' | 'relations' | 'users' | 'logs'>(defaultTab);
   const [statusFilter, setStatusFilter] = useState('');
   const [q, setQ] = useState('');
 
@@ -39,10 +39,10 @@ export default function AdminPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div>
       <div className="mb-8">
         <p className="text-sm font-semibold text-brand-800 mb-2">Administration</p>
-        <h1 className="text-3xl font-bold text-ink-950">Moderation dashboard</h1>
+        <h1 className="text-3xl font-bold text-ink-950">Moderation & management</h1>
         <p className="mt-2 text-ink-600">Review reports, manage statuses, confirm related-report suggestions, and track moderation actions.</p>
       </div>
 
