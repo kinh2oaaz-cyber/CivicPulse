@@ -50,14 +50,17 @@ function rateLimit(key:string, limit:number, windowMs:number) {
 
 app.use("*", async (c, next) => {
   const origins = getCorsOrigins(c.env);
-  const mw = cors({
+  return cors({
     origin: origins as any,
     allowHeaders: ["Authorization", "Content-Type"],
     allowMethods: ["GET","POST","PATCH","PUT","DELETE","OPTIONS"],
     maxAge: 86400,
     credentials: false,
-  });
-  await mw(c, next);
+  })(c, next);
+});
+
+app.use("*", async (c, next) => {
+  await next();
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("X-Frame-Options", "DENY");
