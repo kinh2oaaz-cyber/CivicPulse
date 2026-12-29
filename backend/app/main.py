@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
@@ -45,6 +46,50 @@ if settings.local_storage_enabled and not settings.is_production:
     app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
 
 
-@app.get("/")
-def root():
-    return {"name": settings.app_name, "status": "ok", "docs": "/docs", "api": settings.api_v1_prefix}
+def _frontend_dist() -> Path | None:
+    if not settings.serve_frontend:
+        return None
+    # explicit path wins
+    candidates = []
+    if settings.frontend_dist_dir:
+        candidates.append(Path(settings.frontend_dist_dir))
+    # common locations: Docker (/app/frontend_dist) and local repo build
+    candidates.append(Path(__file__).resolve().parents[2] / "frontend_dist")
+    candidates.append(Path(__file__).resolve().parents[2] / ".." / "frontend" / "dist")
+    candidates.append(Path.cwd() / "frontend_dist")
+    candidates.append(Path.cwd() / "frontend" / "dist")
+    for c in candidates:
+        try:
+            c = c.resolve()
+        except Exception:
+            continue
+        if c.is_dir() and (c / "index.html").is_file():
+            return c
+    return None
+
+
+_frontend_dist_dir = _frontend_dist()
+if _frontend_dist_dir:
+    assets_dir = _frontend_dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/")
+    def root():
+        return FileResponse(str(_frontend_dist_dir / "index.html"))
+
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str):
+        # Never shadow API/docs/uploads/openapi.
+        blocked_prefixes = ("api", "uploads", "docs", "redoc", "openapi.json")
+        if full_path.startswith(blocked_prefixes):
+            raise HTTPException(status_code=404, detail="Not found")
+        target = (_frontend_dist_dir / full_path).resolve()
+        # prevent path traversal; serve actual files (favicon, etc.)
+        if str(target).startswith(str(_frontend_dist_dir)) and target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(_frontend_dist_dir / "index.html"))
+else:
+    @app.get("/")
+    def root():
+        return {"name": settings.app_name, "status": "ok", "docs": "/docs", "api": settings.api_v1_prefix}

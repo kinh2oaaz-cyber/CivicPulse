@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     def normalize_env(cls, v: str) -> str:
         return (v or "development").strip().lower()
 
+    # Single-host deployment (serve built frontend from FastAPI)
+    serve_frontend: bool = False
+    frontend_dist_dir: str = ""
+
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
