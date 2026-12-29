@@ -49,3 +49,8 @@ supabase/.temp/
 # Local uploads
 backend/uploads/
 
+
+# Cloudflare/Wrangler
+.wrangler/
+.dev.vars
+

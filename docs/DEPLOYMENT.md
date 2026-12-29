@@ -35,12 +35,22 @@
    - Review `backend/db/rls_policies.sql` in Supabase SQL editor if applying manually.
    - Test with anon/authenticated keys (not service role) before relying on direct Data API access.
 
-## 2) Backend (Render)
+## 2) Backend (Python host: Render/Fly/Railway/VPS)
+The backend is FastAPI + SQLAlchemy + psycopg (long-running Python process). Deploy it to a Python-capable host (not Cloudflare Workers).
+
+**Render (example)**
 - Service type: Web Service
 - Root directory: `backend`
 - Build command: `pip install -r requirements.txt`
 - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check path: `/api/v1/health`
+
+**Docker (any container host)**
+- Dockerfile: `backend/Dockerfile`
+- Container runs migrations then starts Uvicorn (`alembic upgrade head && uvicorn ...`)
+
+**Procfile**
+- `backend/Procfile` included for platforms that use it.
 
 Environment variables (set in Render dashboard):
 - `APP_ENV=production`
@@ -61,18 +71,35 @@ Environment variables (set in Render dashboard):
 - `RATE_LIMIT_ENABLED=true`
 - `DEMO_SEED_ENABLED=false`
 
-## 3) Frontend (Vercel)
+## 3) Frontend (Cloudflare Pages) — recommended
+- Connect GitHub repo in Cloudflare Pages (or use Wrangler).
 - Root directory: `frontend`
 - Build command: `npm run build`
-- Output directory: `dist`
-- `vercel.json` includes SPA rewrite.
+- Build output directory: `dist`
+- SPA fallback: `frontend/public/_redirects` is included (`/* /index.html 200`).
+- Optional Wrangler config: `frontend/wrangler.toml`.
 
-Environment variables:
-- `VITE_API_BASE_URL=https://your-backend.onrender.com/api/v1`
+Environment variables (set in Cloudflare Pages dashboard):
+- `VITE_API_BASE_URL=https://your-backend.example.com/api/v1`
 - `VITE_SUPABASE_URL=...`
 - `VITE_SUPABASE_ANON_KEY=...`
 - `VITE_MAP_TILE_URL=https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png`
 - `VITE_MAP_ATTRIBUTION=&copy; OpenStreetMap contributors`
+- `VITE_DEMO_MODE=false` (production)
+
+Manual deploy (after `wrangler login` or with `CLOUDFLARE_API_TOKEN` set locally):
+```bash
+cd frontend
+npm run build
+npx wrangler pages deploy dist --project-name civicpulse
+```
+
+## 3b) Frontend (Vercel alternative)
+- Root directory: `frontend`
+- Build command: `npm run build`
+- Output directory: `dist`
+- `vercel.json` includes SPA rewrite.
+- Use the same `VITE_*` env vars as above.
 
 ## 4) Post-deploy verification
 - `GET /api/v1/health` returns ok.
